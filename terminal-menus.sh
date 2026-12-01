@@ -3860,9 +3860,9 @@ _tree_core() {
                         _handle_extra_keys "$KEY" && continue
 
                         case "$ESC_SEQ" in
-                            "[D"|"OD") _cursor_left _edit_prefix _edit_suffix ;;
-                            "[C"|"OC") _cursor_right _edit_prefix _edit_suffix ;;
-                            "[3") _read_str_timeout 1 _del_c; [ "$_del_c" = "~" ] && [ -n "$_edit_suffix" ] && _edit_suffix="${_edit_suffix#?}" ;;
+                            "[D"|"OD") _cursor_left _edit_prefix _edit_suffix; continue ;;
+                            "[C"|"OC") _cursor_right _edit_prefix _edit_suffix; continue ;;
+                            "[3") _read_str_timeout 1 _del_c; [ "$_del_c" = "~" ] && [ -n "$_edit_suffix" ] && _edit_suffix="${_edit_suffix#?}"; continue ;;
                             *) [ -n "$ESC_SEQ" ] && continue ;;
                         esac
                         if [ -z "$KEY" ]; then
@@ -4128,9 +4128,9 @@ _tree_core() {
                             printf "\e[${_enr};${_envc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s%${_enpw}s${RESET}${BG_MAIN_ESC}${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_DISPLAY" "" >&2
                             _read_key_esc; _handle_extra_keys "$KEY" && continue
                             case "$ESC_SEQ" in
-                                "[D"|"OD") _cursor_left _en_ep _en_es ;;
-                                "[C"|"OC") _cursor_right _en_ep _en_es ;;
-                                "[3") _read_str_timeout 1 _ec2; [ "$_ec2" = "~" ] && [ -n "$_en_es" ] && _en_es="${_en_es#?}" ;;
+                                "[D"|"OD") _cursor_left _en_ep _en_es; continue ;;
+                                "[C"|"OC") _cursor_right _en_ep _en_es; continue ;;
+                                "[3") _read_str_timeout 1 _ec2; [ "$_ec2" = "~" ] && [ -n "$_en_es" ] && _en_es="${_en_es#?}"; continue ;;
                                 *) [ -n "$ESC_SEQ" ] && continue ;;
                             esac
                             if [ -z "$KEY" ]; then
