@@ -3849,16 +3849,12 @@ _tree_core() {
                         printf "\e[${_er};${_ec}H${BG_MAIN_ESC}  ${BG_WID_ESC}${FG_TEXT_ESC} ${_ei} >${prompt_text}: ${RESET}${BG_MAIN_ESC}" >&2
                         # Value column = INDENT(2) + leading space(1) + indent + icon(2) + prompt + ": "(2)
                         local _vc=$(( _ec + 3 + ${#_ei} + 2 + ${#prompt_text} + 2 ))
-local _vl=$(( ${#_edit_prefix} + ${#_edit_suffix} ))
-                        local _pw=$(( MAX_WIDTH - 12 - ${#_ei} - ${#prompt_text} - _vl ))
+                        _render_cursor_display "$_edit_prefix" "$_edit_suffix"
+                        local _prefix_total=$(( 3 + ${#_ei} + 2 + ${#prompt_text} + 2 ))
+                        local _total_black=$(( MAX_WIDTH - 2 - _prefix_total - 1 ))
+                        local _pw=$(( _total_black - _VIS_LEN ))
                         [ "$_pw" -lt 0 ] && _pw=0
-                        if [ -n "$_edit_suffix" ]; then
-                            local _cc="${_edit_suffix%"${_edit_suffix#?}"}" _cr="${_edit_suffix#?}"
-                            local _display="${_edit_prefix}"$'\x1b[7m'"${_cc}"$'\x1b[27m'"${_cr} "
-                        else
-                            _display="${_edit_prefix}"$'\x1b[7m \x1b[27m '
-                        fi
-                        printf "\e[${_er};${_vc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s${RESET}${BG_MAIN_ESC}%${_pw}s${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_display" "" >&2
+                        printf "\e[${_er};${_vc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s%${_pw}s${RESET}${BG_MAIN_ESC}${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_DISPLAY" "" >&2
 
                         _read_key_esc
                         _handle_extra_keys "$KEY" && continue
@@ -4124,16 +4120,12 @@ local _vl=$(( ${#_edit_prefix} + ${#_edit_suffix} ))
                             local _eni=""; _ened=0; while [ "$_ened" -lt "$_en_d" ]; do _eni="  $_eni"; _ened=$((_ened+1)); done
                             printf "\e[${_enr};${_enc}H${BG_MAIN_ESC}  ${BG_WID_ESC}${FG_TEXT_ESC} ${_eni} >${_en_pt}: ${RESET}${BG_MAIN_ESC}" >&2
                             local _envc=$(( _enc + 3 + ${#_eni} + 2 + ${#_en_pt} + 2 ))
-                            local _envl=$(( ${#_en_ep} + ${#_en_es} ))
-                            local _enpw=$(( MAX_WIDTH - 12 - ${#_eni} - ${#_en_pt} - _envl ))
+                            _render_cursor_display "$_en_ep" "$_en_es"
+                            local _enprefix_total=$(( 3 + ${#_eni} + 2 + ${#_en_pt} + 2 ))
+                            local _entotal_black=$(( MAX_WIDTH - 2 - _enprefix_total - 1 ))
+                            local _enpw=$(( _entotal_black - _VIS_LEN ))
                             [ "$_enpw" -lt 0 ] && _enpw=0
-                            if [ -n "$_en_es" ]; then
-                                local _ecc="${_en_es%"${_en_es#?}"}" _ecr="${_en_es#?}"
-                                _edis="${_en_ep}"$'\x1b[7m'"${_ecc}"$'\x1b[27m'"${_ecr} "
-                            else
-                                _edis="${_en_ep}"$'\x1b[7m \x1b[27m '
-                            fi
-                            printf "\e[${_enr};${_envc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s${RESET}${BG_MAIN_ESC}%${_enpw}s${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_edis" "" >&2
+                            printf "\e[${_enr};${_envc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s%${_enpw}s${RESET}${BG_MAIN_ESC}${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_DISPLAY" "" >&2
                             _read_key_esc; _handle_extra_keys "$KEY" && continue
                             case "$ESC_SEQ" in
                                 "[D"|"OD") _cursor_left _en_ep _en_es ;;
