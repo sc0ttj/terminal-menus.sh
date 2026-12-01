@@ -3587,7 +3587,7 @@ _tree_core() {
         local _i=$1 _d=$2 _id=$3 _l=$4 _hk=$5
         eval "_on=\"\$node_$_i\""
         local _oe="${_on#*|*|*|*|}"
-        if [ -n "$_oe" ]; then
+        if [ "$_oe" != "$_on" ]; then
             eval "node_$_i='$_d|$_id|$_l|$_hk|$_oe'"
         else
             eval "node_$_i='$_d|$_id|$_l|$_hk'"
