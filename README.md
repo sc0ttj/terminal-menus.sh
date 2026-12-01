@@ -372,7 +372,72 @@ TREE_RES=$(ENABLE_FILTER=true tree "Browser" "Select path:" --file /path/to/node
 
 ![configtree](screenshots/configtree.png)
 
-Hierarchical configuration toggle. Returns a list of variable assignments. Optional search/filter input. Children of unchecked parents are automatically excluded.
+Hierarchical configuration toggle with package/option-style tree. Supports checkboxes, radio buttons, string inputs, integer inputs with range validation, and automatic dependency resolution. Returns shell-evaluable variable assignments. Optional search/filter input. Children of unchecked parents and unsatisfied dependencies are automatically disabled (dimmed) and excluded from output.
+
+**Node data format (pipe-delimited fields):**
+
+```
+depth|id|label|has_kids|type|constraints|depends_on
+```
+
+| Field | Position | Required | Description | Example |
+|-------|----------|----------|-------------|---------|
+| `depth` | 0 | yes | Nesting level (0 = root) | `0`, `1`, `2` |
+| `id` | 1 | yes | Unique identifier (used in output var names) | `openssl`, `max_users` |
+| `label` | 2 | yes | Display text. Use `[x]`/`[ ]` for checkboxes, `(*)`/`( )` for radios. For input types, use `Prompt: value` | `[x] OpenSSL`, `Max Users: 100` |
+| `has_kids` | 3 | yes | `true` if parent (expandable/collapsible), `false` if leaf | `true`, `false` |
+| `type` | 4 | no | Input field type. Omit for checkbox/radio/section nodes | `string`, `int`, `hex` |
+| `constraints` | 5 | no | For `int`/`hex`: `min:max` range. Leave empty for unbounded | `1:65535`, `5:300` |
+| `depends_on` | 6 | no | Comma-separated dependency IDs. Toggling ON auto-enables these. Toggling OFF warns if other nodes depend on this | `openssl,dns` |
+
+**4-field format (backward-compatible):**
+
+Old data omits fields 4-6:
+
+```
+depth|id|label|has_kids
+```
+
+**Node types:**
+
+| Type | Label pattern | Behavior | Output |
+|------|---------------|----------|--------|
+| Section header | Plain text | Non-interactive group label | Not emitted |
+| Checkbox | `[ ]` or `[x]` | Toggle with Space. Unchecking cascades to children | `var=true` / `var=false` |
+| Radio | `( )` or `(*)` | Mutually exclusive with siblings at same depth | `var=true` / `var=false` |
+| String input | `Prompt: value` with `type=string` | Space/Enter to edit inline. Any text accepted | `var="value"` |
+| Integer input | `Prompt: value` with `type=int` | Space/Enter to edit. Validates digits and `min:max` range | `var=42` |
+| Hex input | `Prompt: value` with `type=hex` | Space/Enter to edit. Validates `0-9a-fA-F` | `var=0xff` |
+
+**Input field editing:**
+
+- **Space** or **Enter** on an input node opens an inline editor at the value portion
+- **Left** / **Right** move cursor within the value
+- **Enter** commits the value (with validation for int/hex)
+- **Escape** cancels the edit
+- The prompt text and `>` icon remain static; only the value portion is highlighted with the input background
+
+**Dependency resolution (`depends_on`):**
+
+- Toggling a checkbox **ON** auto-checks its listed dependencies recursively (circular-detection via visited set)
+- Toggling a checkbox **OFF** scans for reverse-dependents. If any are checked, a confirmation modal lists them. **Yes** unchecks them and their children; **No** reverts
+- The reverse-dependency map is pre-computed at startup for O(1) lookups
+
+**Disabled state:**
+
+Nodes are dimmed and non-interactive when:
+1. Any ancestor has an unchecked checkbox or radio (`[ ]` or `( )`)
+2. Any `depends_on` dependency is unchecked (`[ ]` or `( )`)
+
+**Output format:**
+
+Variable names are built from the path stack (parent IDs joined by `_`):
+
+```
+parent_child=true
+parent_child_input="string value"
+parent_child_number=42
+```
 
 **Environment Variables:**
 - `ENABLE_FILTER` — Set to `true` to show a search/filter input (default: `false`)
@@ -380,25 +445,71 @@ Hierarchical configuration toggle. Returns a list of variable assignments. Optio
 - `TUI_MODE` — Layout mode
 - `TUI_HIDE_FOOTER` — Set to `true` to hide the controls footer bar (adds 2 extra content rows)
 - `TUI_EXTRA_KEYS` — Custom keybindings (see [Custom Keybindings](#-custom-keybindings-tui_extra_keys))
+- `MAX_FILTER_ITEMS` — Max items to process in filter loops (default: 5000)
 
 **Controls:**
-- **Up** / **Down** or **w** / **s** or **k** / **j** — Navigate tree
+- **Up** / **Down** or **w** / **s** / **k** / **j** — Navigate tree
 - **Page Up** / **Page Down** or **J** / **K** — Scroll by page
 - **Home** / **End** or **g** / **G** — Jump to top / bottom
 - **Left** / **Right** or **a** / **d** or **h** / **l** — Collapse / Expand nodes
-- **Space** — Toggle checkbox value
-- **Enter** — Confirm and return variable assignments
+- **Space** — Toggle checkbox, select radio, or enter edit mode for input fields
+- **Enter** — Confirm and return variable assignments (or enter edit mode for input fields)
 - **/** — Focus filter input (when `ENABLE_FILTER=true`)
 - **Tab** — Toggle focus between filter and tree (when `ENABLE_FILTER=true`)
+- **?** — Show help popup
+
+**4-field example (boolean-only config):**
 
 ```bash
+CONFIG_DATA=(
+    "0|system|System Settings|true"
+    "1|network|[x] Networking|true"
+    "2|dhcp|[x] Use DHCP|false"
+    "1|web|[x] Web Server|true"
+    "2|ssl|[ ] Enable SSL|false"
+)
 CONFIG_OUT=$(ENABLE_FILTER=true configtree "Settings" "Configure System" 1 "${CONFIG_DATA[@]}")
+echo "$CONFIG_OUT"
+# system_network=true
+# system_network_dhcp=true
+# apps_web=true
+```
+
+**7-field example (with inputs and depends_on):**
+
+```bash
+CONFIG_DATA=(
+    "0|busybox|Busybox|true"
+    "1|bb_core|[x] Busybox core|true"
+    "2|bb_wget|[x] wget|true"
+    "3|wget_timeout|  timeout: 30|false|int|5:300|"
+    "0|net|Networking|true"
+    "1|curl|[x] curl|true"
+    "2|curl_timeout|  timeout: 30|false|int|5:300|"
+    "2|curl_proxy|  proxy: |false|string||"
+    "1|iptables|[ ] iptables|false|||bb_core"
+    "0|web|Web Server|true"
+    "1|nginx|[ ] nginx|false|||curl,bb_core"
+    "2|nginx_port|  port: 80|false|int|1:65535|"
+)
+CONFIG_OUT=$(ENABLE_FILTER=true configtree "Packages" "Select packages" 1 "${CONFIG_DATA[@]}")
+echo "$CONFIG_OUT"
+# busybox_bb_core=true
+# busybox_bb_core_bb_wget=true
+# busybox_bb_core_bb_wget_wget_timeout=30
+# net_curl=true
+# net_curl_curl_timeout=30
+# net_curl_curl_proxy=""
+# web_nginx=false
 ```
 
 For large tree data, use `--file` to read nodes from a file (avoids ARG_MAX):
+
 ```bash
 CONFIG_OUT=$(ENABLE_FILTER=true configtree "Settings" "Configure System" --file /path/to/nodes.txt)
 ```
+
+Run the demo with `./terminal-menus-demo.sh configtree` to see an interactive package-selection example.
 
 ### 15. Form (`form`)
 
