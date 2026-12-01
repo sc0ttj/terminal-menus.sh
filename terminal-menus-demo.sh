@@ -304,11 +304,11 @@ demo_configtree() {
     BACKTITLE="terminal-menus.sh demo 15 of 23 - configtree"
     set -- "0|busybox|Busybox|true" \
            "1|bb_core|[x] Busybox core|true" \
-           "2|bb_ash|[x]   ash|false" \
-           "2|bb_sed|[x]   sed|false" \
-           "2|bb_awk|[ ]   awk|false" \
-           "2|bb_wget|[x]   wget|true" \
-           "3|wget_timeout|    wget timeout: 30|false|int|5:300|" \
+           "2|bb_ash|[x] ash|false" \
+           "2|bb_sed|[x] sed|false" \
+           "2|bb_awk|[ ] awk|false" \
+           "2|bb_wget|[x] wget|true" \
+           "3|wget_timeout|  wget timeout: 30|false|int|5:300|" \
            "0|net|Networking Tools|true" \
            "1|curl|[x] curl|true" \
            "2|curl_timeout|  curl timeout: 30|false|int|5:300|" \
