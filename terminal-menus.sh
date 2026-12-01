@@ -3289,7 +3289,8 @@ _tree_core() {
     # Pre-populate the expanded array with every parent ID
     i=0; while [ "$i" -lt "$count" ]; do
         eval "node=\"\$node_$i\""
-        if _match "${node##*|}" "true"; then
+        local _hk_check="${node#*|*|*|}"; _hk_check="${_hk_check%%|*}"
+        if [ "$_hk_check" = "true" ]; then
             local rem="${node#*|}"
             eval "expanded_$expanded_count='${rem%%|*}'; expanded_count=$((expanded_count+1))"
         fi
@@ -3478,7 +3479,7 @@ _tree_core() {
                 # For input-type nodes (not disabled), show > indicator
                 if [ "$is_disabled" = "false" ]; then
                     eval "_fntype=\"\$node_type_$i\""
-                    case "$_fntype" in string|int|hex) [ "$icon" = "  " ] && icon=" >" ;; esac
+                    case "$_fntype" in string|int|hex) [ "$icon" = "  " ] && icon=" > " ;; esac
                 fi
                 eval "formatted_$formatted_count='${indent}${icon}${label}|${is_disabled:-false}'"; formatted_count=$((formatted_count+1))
                 i=$((i+1))
@@ -3554,7 +3555,7 @@ _tree_core() {
                 # For input-type nodes (not disabled), show > indicator
                 if [ "$is_disabled" = "false" ]; then
                     eval "_fntype=\"\$node_type_$i\""
-                    case "$_fntype" in string|int|hex) [ "$icon" = "  " ] && icon=" >" ;; esac
+                    case "$_fntype" in string|int|hex) [ "$icon" = "  " ] && icon=" > " ;; esac
                 fi
                 eval "formatted_$formatted_count='${indent}${icon}${label}|${is_disabled:-false}'"; formatted_count=$((formatted_count+1))
                 i=$((i+1))
@@ -3803,6 +3804,76 @@ _tree_core() {
             continue
         fi
 
+        # --- Shared input-edit function (used by Space and Enter) ---
+        _tree_edit_input() {
+            local _ei_g_idx=$1 _ei_d=$2 _ei_id=$3 _ei_l=$4 _ei_hk=$5 _ei_ntype=$6
+            local prompt_text="$_ei_l"
+            local _pv_val=""
+            if _match "$prompt_text" "*: *"; then
+                _pv_val="${prompt_text#*: }"
+                prompt_text="${prompt_text%%: *}"
+            fi
+            local _edit_prefix="$_pv_val" _edit_suffix=""
+            local _edit_done=0
+            while [ $_edit_done -eq 0 ]; do
+                local _er=$(( view_top + cur - top + PADDING_TOP ))
+                local _ec=$(( PADDING_LEFT + ${COL_START:-0} ))
+                local _ei=""; _ed=0; while [ "$_ed" -lt "$_ei_d" ]; do _ei="  $_ei"; _ed=$((_ed+1)); done
+                printf "\e[${_er};${_ec}H${BG_MAIN_ESC}  ${BG_WID_ESC}${FG_TEXT_ESC} ${_ei} > ${prompt_text}: ${RESET}${BG_MAIN_ESC}" >&2
+                local _vc=$(( _ec + 3 + ${#_ei} + 3 + ${#prompt_text} + 2 ))
+                _render_cursor_display "$_edit_prefix" "$_edit_suffix"
+                local _prefix_total=$(( 3 + ${#_ei} + 3 + ${#prompt_text} + 2 ))
+                local _total_black=$(( MAX_WIDTH - 2 - _prefix_total - 1 ))
+                local _pw=$(( _total_black - _VIS_LEN ))
+                [ "$_pw" -lt 0 ] && _pw=0
+                printf "\e[${_er};${_vc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s%${_pw}s${RESET}${BG_MAIN_ESC}${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_DISPLAY" "" >&2
+                _read_key_esc
+                _handle_extra_keys "$KEY" && continue
+                case "$ESC_SEQ" in
+                    "[D"|"OD") _cursor_left _edit_prefix _edit_suffix; continue ;;
+                    "[C"|"OC") _cursor_right _edit_prefix _edit_suffix; continue ;;
+                    "[3") _read_str_timeout 1 _del_c; [ "$_del_c" = "~" ] && [ -n "$_edit_suffix" ] && _edit_suffix="${_edit_suffix#?}"; continue ;;
+                    *) [ -n "$ESC_SEQ" ] && continue ;;
+                esac
+                if [ -z "$KEY" ]; then
+                    local _new_val="${_edit_prefix}${_edit_suffix}"
+                    case "$_ei_ntype" in
+                        int)
+                            if [ -n "$_new_val" ] && ! _is_numeric "$_new_val"; then
+                                modal "msgbox 'Error' 'Value must be a number'"
+                                continue
+                            fi
+                            local _min="" _max=""
+                            eval "_nconstr=\"\$node_constr_$_ei_g_idx\""
+                            if [ -n "$_nconstr" ] && _match "$_nconstr" "*:*"; then
+                                _min="${_nconstr%%:*}"; _max="${_nconstr#*:}"
+                                [ -n "$_min" ] && [ -n "$_new_val" ] && [ "$_new_val" -lt "$_min" ] && { modal "msgbox 'Error' 'Minimum value is $_min'"; continue; }
+                                [ -n "$_max" ] && [ -n "$_new_val" ] && [ "$_new_val" -gt "$_max" ] && { modal "msgbox 'Error' 'Maximum value is $_max'"; continue; }
+                            fi ;;
+                        hex)
+                            if [ -n "$_new_val" ]; then
+                                local _h_only="${_new_val#0x}"; _h_only="${_h_only#0X}"
+                                case "$_h_only" in *[!0-9a-fA-F]*) modal "msgbox 'Error' 'Value must be hexadecimal'"; continue ;; esac
+                            fi ;;
+                    esac
+                    if [ -n "$_new_val" ]; then
+                        _ei_l="${prompt_text}: ${_new_val}"
+                    else
+                        _ei_l="$prompt_text"
+                    fi
+                    _tree_save_node "$_ei_g_idx" "$_ei_d" "$_ei_id" "$_ei_l" "$_ei_hk"
+                    _edit_done=1
+                    _update_tree_cache
+                elif [ "$KEY" = "$_ESC" ] && [ -z "$ESC_SEQ" ]; then
+                    _edit_done=1
+                elif [ "$KEY" = "$_DEL" ] || [ "$KEY" = "$_BS" ]; then
+                    _edit_prefix="${_edit_prefix%?}"
+                elif [ -n "$KEY" ] && [ "$KEY" != "$_TAB" ]; then
+                    _edit_prefix="${_edit_prefix}${KEY}"
+                fi
+            done
+        }
+
         case "$KEY" in
             "/") [ "$ENABLE_FILTER" = "true" ] && [ "$cur" -ge 0 ] && cur=-1 ;;
             $_TAB) # TAB toggle filter
@@ -3815,6 +3886,7 @@ _tree_core() {
                 fi ;;
             $_DEL|$_BS) # Backspace Jump
                 [ "$ENABLE_FILTER" = "true" ] && cur=-1 ;;
+
             " ") # Space Toggle (or Enter for input fields)
                 eval "g_idx=\"\$visible_$cur\""
                 eval "node=\"\$node_$g_idx\""
@@ -3828,83 +3900,7 @@ _tree_core() {
                 case "$ntype" in string|int|hex) _is_input=1 ;; esac
 
                 if [ $_is_input -eq 1 ]; then
-                    # Extract prompt prefix and current value from label (format: "Prompt: value")
-                    local prompt_text="$l"
-                    local _pv_sep="${prompt_text%%: *}"
-                    local _pv_val=""
-                    if _match "$prompt_text" "*: *"; then
-                        _pv_val="${prompt_text#*: }"
-                        prompt_text="${prompt_text%%: *}"
-                    fi
-
-                    local _orig_val="$_pv_val"
-                    local _edit_prefix="$_pv_val" _edit_suffix=""
-                    local _edit_done=0
-
-                    while [ $_edit_done -eq 0 ]; do
-                        local _er=$(( view_top + cur - top + PADDING_TOP ))
-                        local _ec=$(( PADDING_LEFT + ${COL_START:-0} ))
-                        local _ei=""; _ed=0; while [ "$_ed" -lt "$d" ]; do _ei="  $_ei"; _ed=$((_ed+1)); done
-                        # Prefix: INDENT in BG_MAIN, then leading space + content in BG_WID
-                        printf "\e[${_er};${_ec}H${BG_MAIN_ESC}  ${BG_WID_ESC}${FG_TEXT_ESC} ${_ei} >${prompt_text}: ${RESET}${BG_MAIN_ESC}" >&2
-                        # Value column = INDENT(2) + leading space(1) + indent + icon(2) + prompt + ": "(2)
-                        local _vc=$(( _ec + 3 + ${#_ei} + 2 + ${#prompt_text} + 2 ))
-                        _render_cursor_display "$_edit_prefix" "$_edit_suffix"
-                        local _prefix_total=$(( 3 + ${#_ei} + 2 + ${#prompt_text} + 2 ))
-                        local _total_black=$(( MAX_WIDTH - 2 - _prefix_total - 1 ))
-                        local _pw=$(( _total_black - _VIS_LEN ))
-                        [ "$_pw" -lt 0 ] && _pw=0
-                        printf "\e[${_er};${_vc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s%${_pw}s${RESET}${BG_MAIN_ESC}${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_DISPLAY" "" >&2
-
-                        _read_key_esc
-                        _handle_extra_keys "$KEY" && continue
-
-                        case "$ESC_SEQ" in
-                            "[D"|"OD") _cursor_left _edit_prefix _edit_suffix; continue ;;
-                            "[C"|"OC") _cursor_right _edit_prefix _edit_suffix; continue ;;
-                            "[3") _read_str_timeout 1 _del_c; [ "$_del_c" = "~" ] && [ -n "$_edit_suffix" ] && _edit_suffix="${_edit_suffix#?}"; continue ;;
-                            *) [ -n "$ESC_SEQ" ] && continue ;;
-                        esac
-                        if [ -z "$KEY" ]; then
-                            # Enter: validate and commit
-                            local _new_val="${_edit_prefix}${_edit_suffix}"
-                            case "$ntype" in
-                                int)
-                                    if [ -n "$_new_val" ] && ! _is_numeric "$_new_val"; then
-                                        modal "msgbox 'Error' 'Value must be a number'"
-                                        continue
-                                    fi
-                                    local _min="" _max=""
-                                    eval "_nconstr=\"\$node_constr_$g_idx\""
-                                    if [ -n "$_nconstr" ] && _match "$_nconstr" "*:*"; then
-                                        _min="${_nconstr%%:*}"; _max="${_nconstr#*:}"
-                                        [ -n "$_min" ] && [ -n "$_new_val" ] && [ "$_new_val" -lt "$_min" ] && { modal "msgbox 'Error' 'Minimum value is $_min'"; continue; }
-                                        [ -n "$_max" ] && [ -n "$_new_val" ] && [ "$_new_val" -gt "$_max" ] && { modal "msgbox 'Error' 'Maximum value is $_max'"; continue; }
-                                    fi ;;
-                                hex)
-                                    if [ -n "$_new_val" ]; then
-                                        local _h_only="${_new_val#0x}"; _h_only="${_h_only#0X}"
-                                        case "$_h_only" in *[!0-9a-fA-F]*) modal "msgbox 'Error' 'Value must be hexadecimal'"; continue ;; esac
-                                    fi ;;
-                            esac
-                            # Write new value back into label
-                            if [ -n "$_new_val" ]; then
-                                l="${prompt_text}: ${_new_val}"
-                            else
-                                l="$prompt_text"
-                            fi
-                            _tree_save_node "$g_idx" "$d" "$id" "$l" "$has_kids"
-                            _edit_done=1
-                            _update_tree_cache
-                        elif [ "$KEY" = "$_ESC" ] && [ -z "$ESC_SEQ" ]; then
-                            # Escape: cancel
-                            _edit_done=1
-                        elif [ "$KEY" = "$_DEL" ] || [ "$KEY" = "$_BS" ]; then
-                            _edit_prefix="${_edit_prefix%?}"
-                        elif [ -n "$KEY" ] && [ "$KEY" != "$_TAB" ]; then
-                            _edit_prefix="${_edit_prefix}${KEY}"
-                        fi
-                    done
+                    _tree_edit_input "$g_idx" "$d" "$id" "$l" "$has_kids" "$ntype"
                     continue
                 fi
 
@@ -4102,59 +4098,12 @@ _tree_core() {
                     eval "g_idx=\"\$visible_$cur\""
                     eval "_en_type=\"\$node_type_$g_idx\""
                     case "$_en_type" in string|int|hex)
-                        # Duplicate Space input-edit logic inline (can't call continue)
                         eval "node=\"\$node_$g_idx\""
                         local _en_d="${node%%|*}"
                         local _en_rest="${node#*|}"
                         local _en_id="${_en_rest%%|*}"; _en_rest="${_en_rest#*|}"
                         local _en_l="${_en_rest%%|*}"; local _en_hkt="${_en_rest#*|}"; local _en_hk="${_en_hkt%%|*}"
-                        local _en_pt="$_en_l" _en_pv=""
-                        if _match "$_en_pt" "*: *"; then
-                            _en_pv="${_en_pt#*: }"
-                            _en_pt="${_en_pt%%: *}"
-                        fi
-                        local _en_ep="$_en_pv" _en_es="" _en_done=0
-                        while [ $_en_done -eq 0 ]; do
-                            local _enr=$(( view_top + cur - top + PADDING_TOP ))
-                            local _enc=$(( PADDING_LEFT + ${COL_START:-0} ))
-                            local _eni=""; _ened=0; while [ "$_ened" -lt "$_en_d" ]; do _eni="  $_eni"; _ened=$((_ened+1)); done
-                            printf "\e[${_enr};${_enc}H${BG_MAIN_ESC}  ${BG_WID_ESC}${FG_TEXT_ESC} ${_eni} >${_en_pt}: ${RESET}${BG_MAIN_ESC}" >&2
-                            local _envc=$(( _enc + 3 + ${#_eni} + 2 + ${#_en_pt} + 2 ))
-                            _render_cursor_display "$_en_ep" "$_en_es"
-                            local _enprefix_total=$(( 3 + ${#_eni} + 2 + ${#_en_pt} + 2 ))
-                            local _entotal_black=$(( MAX_WIDTH - 2 - _enprefix_total - 1 ))
-                            local _enpw=$(( _entotal_black - _VIS_LEN ))
-                            [ "$_enpw" -lt 0 ] && _enpw=0
-                            printf "\e[${_enr};${_envc}H${BG_INPUT_ESC}${FG_BLUE_BOLD}%s%${_enpw}s${RESET}${BG_MAIN_ESC}${RESET}${BG_WID_ESC} ${RESET}${BG_MAIN_ESC}" "$_DISPLAY" "" >&2
-                            _read_key_esc; _handle_extra_keys "$KEY" && continue
-                            case "$ESC_SEQ" in
-                                "[D"|"OD") _cursor_left _en_ep _en_es; continue ;;
-                                "[C"|"OC") _cursor_right _en_ep _en_es; continue ;;
-                                "[3") _read_str_timeout 1 _ec2; [ "$_ec2" = "~" ] && [ -n "$_en_es" ] && _en_es="${_en_es#?}"; continue ;;
-                                *) [ -n "$ESC_SEQ" ] && continue ;;
-                            esac
-                            if [ -z "$KEY" ]; then
-                                local _en_nv="${_en_ep}${_en_es}"
-                                case "$_en_type" in
-                                    int)
-                                        if [ -n "$_en_nv" ] && ! _is_numeric "$_en_nv"; then modal "msgbox 'Error' 'Must be a number'"; continue; fi
-                                        eval "_en_cr=\"\$node_constr_$g_idx\""
-                                        if [ -n "$_en_cr" ] && _match "$_en_cr" "*:*"; then
-                                            local _en_min="${_en_cr%%:*}"; local _en_max="${_en_cr#*:}"
-                                            [ -n "$_en_min" ] && [ -n "$_en_nv" ] && [ "$_en_nv" -lt "$_en_min" ] && { modal "msgbox 'Error' 'Minimum is $_en_min'"; continue; }
-                                            [ -n "$_en_max" ] && [ -n "$_en_nv" ] && [ "$_en_nv" -gt "$_en_max" ] && { modal "msgbox 'Error' 'Maximum is $_en_max'"; continue; }
-                                        fi ;;
-                                    hex)
-                                        if [ -n "$_en_nv" ]; then local _he="${_en_nv#0x}"; _he="${_he#0X}"; case "$_he" in *[!0-9a-fA-F]*) modal "msgbox 'Error' 'Must be hex'"; continue ;; esac; fi ;;
-                                esac
-                                _en_l="$_en_pt"; [ -n "$_en_nv" ] && _en_l="${_en_pt}: ${_en_nv}"
-                                _tree_save_node "$g_idx" "$_en_d" "$_en_id" "$_en_l" "$_en_hk"
-                                _en_done=1; _update_tree_cache
-                            elif [ "$KEY" = "$_ESC" ] && [ -z "$ESC_SEQ" ]; then _en_done=1
-                            elif [ "$KEY" = "$_DEL" ] || [ "$KEY" = "$_BS" ]; then _en_ep="${_en_ep%?}"
-                            elif [ -n "$KEY" ] && [ "$KEY" != "$_TAB" ]; then _en_ep="${_en_ep}${KEY}"
-                            fi
-                        done
+                        _tree_edit_input "$g_idx" "$_en_d" "$_en_id" "$_en_l" "$_en_hk" "$_en_type"
                         continue
                     esac
                 fi
@@ -4261,6 +4210,8 @@ configtree() {
         skip_depth=-1
 
         local clean_id="${id//[-.]/_}"
+        clean_id="${clean_id//[!a-zA-Z0-9_]/_}"
+        case "$clean_id" in [0-9]*) clean_id="_${clean_id}" ;; esac
         eval "path_stack_$depth='$clean_id'"
         if [ "$depth" -ge "$path_stack_count" ]; then
             path_stack_count=$((depth+1))
