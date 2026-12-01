@@ -733,7 +733,7 @@ class TestConfigtree(TuiTestCase):
 
     def test_home_end(self):
         stdout, rc = self.runner("wrappers/demo_wrapper.sh configtree",
-                                 [KEY.END, KEY.ENTER, KEY.ENTER],
+                                 [KEY.END, KEY.HOME, KEY.ENTER, KEY.ENTER],
                                  timeout=8)
         self.assert_exit(0, stdout)
         self.assert_no_shell_errors(stdout)

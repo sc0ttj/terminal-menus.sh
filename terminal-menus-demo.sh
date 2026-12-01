@@ -299,30 +299,37 @@ demo_tree() {
     TUI_RESULT=$TREE_RES
 }
 
-# 15. Configtree (Complex System Configuration)
+# 15. Configtree (Package selection — Buildroot-style)
 demo_configtree() {
     BACKTITLE="terminal-menus.sh demo 15 of 23 - configtree"
-    set -- "0|system|System Settings|true" \
-           "1|network|[x] Networking|true" \
-           "2|interface|Interface Type|true" \
-           "3|eth|(*) Ethernet|false" \
-           "3|wlan|( ) Wireless|false" \
-           "2|dhcp|[x] Use DHCP|false" \
-           "1|security|[ ] Security Suite|true" \
-           "2|firewall|[x] Enable Firewall|true" \
-           "3|logging|[ ] Log dropped packets|false" \
-           "3|stealth|[x] Stealth Mode|false" \
-           "2|selinux|SELinux State|true" \
-           "3|enforce|(*) Enforcing|false" \
-           "3|permiss|( ) Permissive|false" \
-           "0|apps|Applications|true" \
-           "1|web|[x] Web Server|true" \
-           "2|type|Server Engine|true" \
-           "3|nginx|(*) Nginx|false" \
-           "3|apache|( ) Apache|false" \
-           "2|ssl|[x] Enable SSL/TLS|false"
+    set -- "0|busybox|Busybox|true" \
+           "1|bb_core|[x] Busybox core|true" \
+           "2|bb_ash|[x]   ash|false" \
+           "2|bb_sed|[x]   sed|false" \
+           "2|bb_awk|[ ]   awk|false" \
+           "2|bb_wget|[x]   wget|true" \
+           "3|wget_timeout|    wget timeout: 30|false|int|5:300|" \
+           "0|net|Networking Tools|true" \
+           "1|curl|[x] curl|true" \
+           "2|curl_timeout|  curl timeout: 30|false|int|5:300|" \
+           "2|curl_retries|  curl retries: 3|false|int|0:10|" \
+           "2|curl_proxy|  curl proxy: |false|string||" \
+           "1|iptables|[ ] iptables|false|||bb_core" \
+           "0|vcs|Version Control|true" \
+           "1|git|[ ] git|false|||curl,bb_core" \
+           "2|git_user|  git user name: |false|string||" \
+           "2|git_editor|  git core editor: vim|false|string||" \
+           "0|web|Web Server|true" \
+           "1|httpd_nginx|[ ] nginx|false|||curl,bb_core" \
+           "2|nginx_port|  nginx port: 80|false|int|1:65535|" \
+           "2|nginx_workers|  nginx workers: 4|false|int|1:32|" \
+           "1|httpd_apache|[ ] Apache|false|||curl,bb_core" \
+           "2|apache_port|  Apache port: 8080|false|int|1:65535|" \
+           "1|engine|Server engine|true" \
+           "2|engine_nginx|(*) nginx|false" \
+           "2|engine_apache|( ) Apache|false"
 
-    CONFIG_OUT=$(ENABLE_FILTER=true configtree "Configuration tree" "Choose your desired settings" 7 "$@")
+    CONFIG_OUT=$(ENABLE_FILTER=true configtree "Configuration tree" "Select packages and configure" 1 "$@")
     msgbox "You chose" "$CONFIG_OUT"
     TUI_RESULT=$CONFIG_OUT
 }

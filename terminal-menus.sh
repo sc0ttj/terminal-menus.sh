@@ -3297,6 +3297,7 @@ _tree_core() {
     done
 
     # Pre-compute lowercase labels and IDs for faster filter matching
+    # Also parse extended fields (type, constraints, depends_on) for config mode
     i=0; while [ "$i" -lt "$count" ]; do
         eval "node=\"\$node_$i\""
         local remaining="${node#*|}"
@@ -3306,8 +3307,75 @@ _tree_core() {
         local _nicl=$(_tolower "$nid")
         eval "nlc_$i='$_nlcl'"
         eval "nic_$i='$_nicl'"
+
+        # Parse extended fields: type, constraints, depends_on
+        # Node format: depth|id|label|has_kids|type|constraints|depends_on
+        # For 4-field nodes, type/constraints/depends_on remain empty.
+        # Parse fields 4-6 from the tail of the node string via positional stripping:
+        local _nf_rest="${node#*|*|*|}"  # strip depth|id|label|
+        local _nf_has_kids="${_nf_rest%%|*}"; _nf_rest="${_nf_rest#*|}"
+        if _match "$_nf_rest" "*|*"; then
+            local _nf_type="${_nf_rest%%|*}"; _nf_rest="${_nf_rest#*|}"
+            local _nf_constr="${_nf_rest%%|*}"; _nf_rest="${_nf_rest#*|}"
+            local _nf_depends="${_nf_rest%%|*}"
+            eval "node_type_$i=\"\$_nf_type\""
+            eval "node_constr_$i=\"\$_nf_constr\""
+            eval "node_depends_$i=\"\$_nf_depends\""
+        else
+            eval "node_type_$i="
+            eval "node_constr_$i="
+            eval "node_depends_$i="
+        fi
         i=$((i+1))
     done
+
+    # Pre-compute parent index for each node (for cache optimization)
+    # parent_0 = -1 for root; parent_N = index of nearest ancestor with lower depth
+    i=0; while [ "$i" -lt "$count" ]; do
+        if [ "$i" -eq 0 ]; then
+            eval "parent_$i=-1"
+        else
+            eval "pn=\"\$node_$i\""
+            local _pd="${pn%%|*}"
+            local _pp=$((i-1))
+            while [ "$_pp" -ge 0 ]; do
+                eval "_ppn=\"\$node_$_pp\""
+                if [ "${_ppn%%|*}" -lt "$_pd" ]; then
+                    eval "parent_$i=$_pp"
+                    break
+                fi
+                _pp=$((_pp-1))
+            done
+            [ "$_pp" -lt 0 ] && eval "parent_$i=-1"
+        fi
+        i=$((i+1))
+    done
+
+    # Pre-compute reverse-dependency map for config mode
+    # rev_dep_<id> = comma-separated list of indices that depend on <id>
+    if [ "$mode" = "config" ]; then
+        i=0; while [ "$i" -lt "$count" ]; do
+            eval "_rd_ni=\"\$node_$i\""
+            local _rd_rest="${_rd_ni#*|}"
+            local _rd_id="${_rd_rest%%|*}"
+            eval "_rd_deps=\"\$node_depends_$i\""
+            if [ -n "$_rd_deps" ]; then
+                local _rd_ifs="$IFS"; IFS=","
+                for _rd_dep in $_rd_deps; do
+                    IFS="$_rd_ifs"
+                    local _rd_old=""; eval "_rd_old=\"\$rev_dep_${_rd_dep}\""
+                    if [ -n "$_rd_old" ]; then
+                        eval "rev_dep_${_rd_dep}=\"${_rd_old},${i}\""
+                    else
+                        eval "rev_dep_${_rd_dep}=${i}"
+                    fi
+                    IFS=","
+                done
+                IFS="$_rd_ifs"
+            fi
+            i=$((i+1))
+        done
+    fi
 
     _update_tree_cache() {
         visible_count=0; formatted_count=0
@@ -3357,7 +3425,7 @@ _tree_core() {
                 local depth="${node%%|*}"
                 local remaining="${node#*|}"
                 local id="${remaining%%|*}"; remaining="${remaining#*|}"
-                local label="${remaining%%|*}"; local has_kids="${remaining##*|}"
+                local label="${remaining%%|*}"; local _hk_tmp="${remaining#*|}"; local has_kids="${_hk_tmp%%|*}"
 
                 eval "match_flag=\"\$nm_$i\""
                 [ "$match_flag" != "1" ] && { i=$((i+1)); continue; }
@@ -3368,20 +3436,50 @@ _tree_core() {
                 [ "$has_kids" = "true" ] && icon="▼ "
 
                 local is_disabled="false"
-                local scan_ptr=$i check_d=$depth
-                while [ $scan_ptr -gt 0 ]; do
-                    scan_ptr=$((scan_ptr-1))
-                    eval "p_node=\"\$node_$scan_ptr\""
-                    local p_depth="${p_node%%|*}"
-                    if [ $p_depth -lt $check_d ]; then
-                        local p_label="${p_node#*|*|}"; p_label="${p_label%%|*}"
-                        if _match "$p_label" "*\[ \]*" || _match "$p_label" "*( )*"; then
-                            is_disabled="true"; break
-                        fi
-                        check_d=$p_depth
+                # Use pre-computed parent links instead of backward scan
+                local _pd_idx=$i
+                while true; do
+                    eval "_pd_p=\"\$parent_$_pd_idx\""
+                    [ "$_pd_p" -lt 0 ] && break
+                    eval "_pd_pn=\"\$node_$_pd_p\""
+                    local _pd_plbl="${_pd_pn#*|*|}"; _pd_plbl="${_pd_plbl%%|*}"
+                    if _match "$_pd_plbl" "*\[ \]*" || _match "$_pd_plbl" "*( )*"; then
+                        is_disabled="true"; break
                     fi
+                    _pd_idx=$_pd_p
                 done
 
+                # Also check if depends_on targets are unchecked
+                if [ "$is_disabled" = "false" ]; then
+                    eval "_dd=\"\$node_depends_$i\""
+                    if [ -n "$_dd" ]; then
+                        local _dd_ifs="$IFS"; IFS=","
+                        for _dd_id in $_dd; do
+                            IFS="$_dd_ifs"
+                            local _ddi=0
+                            while [ "$_ddi" -lt "$count" ]; do
+                                eval "_ddn=\"\$node_$_ddi\""
+                                local _ddr="${_ddn#*|}"; local _ddid="${_ddr%%|*}"
+                                if [ "$_ddid" = "$_dd_id" ]; then
+                                    _ddr="${_ddr#*|}"
+                                    local _ddl="${_ddr%%|*}"
+                                    if _match "$_ddl" "*\[ \]*" || _match "$_ddl" "*( )*"; then is_disabled="true"; fi
+                                    break
+                                fi
+                                _ddi=$((_ddi+1))
+                            done
+                            IFS=","
+                            [ "$is_disabled" = "true" ] && break
+                        done
+                        IFS="$_dd_ifs"
+                    fi
+                fi
+
+                # For input-type nodes (not disabled), show > indicator
+                if [ "$is_disabled" = "false" ]; then
+                    eval "_fntype=\"\$node_type_$i\""
+                    case "$_fntype" in string|int|hex) [ "$icon" = "  " ] && icon=" >" ;; esac
+                fi
                 eval "formatted_$formatted_count='${indent}${icon}${label}|${is_disabled:-false}'"; formatted_count=$((formatted_count+1))
                 i=$((i+1))
             done
@@ -3392,7 +3490,7 @@ _tree_core() {
                 local depth="${node%%|*}"
                 local remaining="${node#*|}"
                 local id="${remaining%%|*}"; remaining="${remaining#*|}"
-                local label="${remaining%%|*}"; local has_kids="${remaining##*|}"
+                local label="${remaining%%|*}"; local _hk_tmp="${remaining#*|}"; local has_kids="${_hk_tmp%%|*}"
 
                 if [ $last_hidden_depth -ne -1 ] && [ $depth -gt $last_hidden_depth ]; then
                     i=$((i+1)); continue
@@ -3414,20 +3512,50 @@ _tree_core() {
                 fi
 
                 local is_disabled="false"
-                local scan_ptr=$i check_d=$depth
-                while [ $scan_ptr -gt 0 ]; do
-                    scan_ptr=$((scan_ptr-1))
-                    eval "p_node=\"\$node_$scan_ptr\""
-                    local p_depth="${p_node%%|*}"
-                    if [ $p_depth -lt $check_d ]; then
-                        local p_label="${p_node#*|*|}"; p_label="${p_label%%|*}"
-                        if _match "$p_label" "*\[ \]*" || _match "$p_label" "*( )*"; then
-                            is_disabled="true"; break
-                        fi
-                        check_d=$p_depth
+                # Use pre-computed parent links instead of backward scan
+                local _pd_idx=$i
+                while true; do
+                    eval "_pd_p=\"\$parent_$_pd_idx\""
+                    [ "$_pd_p" -lt 0 ] && break
+                    eval "_pd_pn=\"\$node_$_pd_p\""
+                    local _pd_plbl="${_pd_pn#*|*|}"; _pd_plbl="${_pd_plbl%%|*}"
+                    if _match "$_pd_plbl" "*\[ \]*" || _match "$_pd_plbl" "*( )*"; then
+                        is_disabled="true"; break
                     fi
+                    _pd_idx=$_pd_p
                 done
 
+                # Also check if depends_on targets are unchecked
+                if [ "$is_disabled" = "false" ]; then
+                    eval "_dd=\"\$node_depends_$i\""
+                    if [ -n "$_dd" ]; then
+                        local _dd_ifs="$IFS"; IFS=","
+                        for _dd_id in $_dd; do
+                            IFS="$_dd_ifs"
+                            local _ddi=0
+                            while [ "$_ddi" -lt "$count" ]; do
+                                eval "_ddn=\"\$node_$_ddi\""
+                                local _ddr="${_ddn#*|}"; local _ddid="${_ddr%%|*}"
+                                if [ "$_ddid" = "$_dd_id" ]; then
+                                    _ddr="${_ddr#*|}"
+                                    local _ddl="${_ddr%%|*}"
+                                    if _match "$_ddl" "*\[ \]*" || _match "$_ddl" "*( )*"; then is_disabled="true"; fi
+                                    break
+                                fi
+                                _ddi=$((_ddi+1))
+                            done
+                            IFS=","
+                            [ "$is_disabled" = "true" ] && break
+                        done
+                        IFS="$_dd_ifs"
+                    fi
+                fi
+
+                # For input-type nodes (not disabled), show > indicator
+                if [ "$is_disabled" = "false" ]; then
+                    eval "_fntype=\"\$node_type_$i\""
+                    case "$_fntype" in string|int|hex) [ "$icon" = "  " ] && icon=" >" ;; esac
+                fi
                 eval "formatted_$formatted_count='${indent}${icon}${label}|${is_disabled:-false}'"; formatted_count=$((formatted_count+1))
                 i=$((i+1))
             done
@@ -3452,6 +3580,18 @@ _tree_core() {
             _i=$((_i+1))
         done
         expanded_count=$_ne
+    }
+
+    # Helper to write a node back preserving extended fields (type, constraints, depends_on)
+    _tree_save_node() {
+        local _i=$1 _d=$2 _id=$3 _l=$4 _hk=$5
+        eval "_on=\"\$node_$_i\""
+        local _oe="${_on#*|*|*|*|}"
+        if [ -n "$_oe" ]; then
+            eval "node_$_i='$_d|$_id|$_l|$_hk|$_oe'"
+        else
+            eval "node_$_i='$_d|$_id|$_l|$_hk'"
+        fi
     }
 
     _update_tree_cache
@@ -3675,12 +3815,100 @@ _tree_core() {
                 fi ;;
             $_DEL|$_BS) # Backspace Jump
                 [ "$ENABLE_FILTER" = "true" ] && cur=-1 ;;
-            " ") # Space Toggle
+            " ") # Space Toggle (or Enter for input fields)
                 eval "g_idx=\"\$visible_$cur\""
                 eval "node=\"\$node_$g_idx\""
                 local d="${node%%|*}"; local rest="${node#*|}"
                 local id="${rest%%|*}"; rest="${rest#*|}"
-                local l="${rest%%|*}"; local has_kids="${rest##*|}"
+                local l="${rest%%|*}"; local _hk_tail="${rest#*|}"; local has_kids="${_hk_tail%%|*}"
+
+                # Check if this is an input field (string/int/hex type)
+                local _is_input=0
+                eval "ntype=\"\$node_type_$g_idx\""
+                case "$ntype" in string|int|hex) _is_input=1 ;; esac
+
+                if [ $_is_input -eq 1 ]; then
+                    # Extract prompt prefix and current value from label (format: "Prompt: value")
+                    local prompt_text="$l"
+                    local _pv_sep="${prompt_text%%: *}"
+                    local _pv_val=""
+                    if _match "$prompt_text" "*: *"; then
+                        _pv_val="${prompt_text#*: }"
+                        prompt_text="${prompt_text%%: *}"
+                    fi
+
+                    local _orig_val="$_pv_val"
+                    local _edit_prefix="$_pv_val" _edit_suffix=""
+                    local _edit_done=0
+
+                    while [ $_edit_done -eq 0 ]; do
+                        _draw_at "$((view_top + cur - top))"
+                        printf "$INDENT$INDENT" >&2
+                        local _ed_vlen=$(( ${#_edit_prefix} + ${#_edit_suffix} ))
+                        [ -z "$_edit_suffix" ] && _ed_vlen=$((_ed_vlen + 1))
+                        local _ed_pad=$(( CONTENT_WIDTH - _ed_vlen - 7 ))
+                        [ "$_ed_pad" -lt 0 ] && _ed_pad=0
+
+                        if [ -n "$_edit_suffix" ]; then
+                            local _cc="${_edit_suffix%"${_edit_suffix#?}"}" _cr="${_edit_suffix#?}"
+                            local _display="${_edit_prefix}"$'\x1b[7m'"${_cc}"$'\x1b[27m'"${_cr}"
+                        else
+                            _display="${_edit_prefix}"$'\x1b[7m \x1b[27m'
+                        fi
+                        printf "${BG_INPUT_ESC}${FG_BLUE_BOLD}%s: > %s%${_ed_pad}s${RESET}${BG_MAIN_ESC}" \
+                            "$prompt_text" "$_display" "" >&2
+
+                        _read_key_esc
+                        _handle_extra_keys "$KEY" && continue
+
+                        case "$ESC_SEQ" in
+                            "[D"|"OD") _cursor_left _edit_prefix _edit_suffix ;;
+                            "[C"|"OC") _cursor_right _edit_prefix _edit_suffix ;;
+                            "[3") _read_str_timeout 1 _del_c; [ "$_del_c" = "~" ] && [ -n "$_edit_suffix" ] && _edit_suffix="${_edit_suffix#?}" ;;
+                            *) [ -n "$ESC_SEQ" ] && continue ;;
+                        esac
+                        if [ -z "$KEY" ]; then
+                            # Enter: validate and commit
+                            local _new_val="${_edit_prefix}${_edit_suffix}"
+                            case "$ntype" in
+                                int)
+                                    if [ -n "$_new_val" ] && ! _is_numeric "$_new_val"; then
+                                        modal "msgbox 'Error' 'Value must be a number'"
+                                        continue
+                                    fi
+                                    local _min="" _max=""
+                                    eval "_nconstr=\"\$node_constr_$g_idx\""
+                                    if [ -n "$_nconstr" ] && _match "$_nconstr" "*:*"; then
+                                        _min="${_nconstr%%:*}"; _max="${_nconstr#*:}"
+                                        [ -n "$_min" ] && [ -n "$_new_val" ] && [ "$_new_val" -lt "$_min" ] && { modal "msgbox 'Error' 'Minimum value is $_min'"; continue; }
+                                        [ -n "$_max" ] && [ -n "$_new_val" ] && [ "$_new_val" -gt "$_max" ] && { modal "msgbox 'Error' 'Maximum value is $_max'"; continue; }
+                                    fi ;;
+                                hex)
+                                    if [ -n "$_new_val" ]; then
+                                        local _h_only="${_new_val#0x}"; _h_only="${_h_only#0X}"
+                                        case "$_h_only" in *[!0-9a-fA-F]*) modal "msgbox 'Error' 'Value must be hexadecimal'"; continue ;; esac
+                                    fi ;;
+                            esac
+                            # Write new value back into label
+                            if [ -n "$_new_val" ]; then
+                                l="${prompt_text}: ${_new_val}"
+                            else
+                                l="$prompt_text"
+                            fi
+                            _tree_save_node "$g_idx" "$d" "$id" "$l" "$has_kids"
+                            _edit_done=1
+                            _update_tree_cache
+                        elif [ "$KEY" = "$_ESC" ] && [ -z "$ESC_SEQ" ]; then
+                            # Escape: cancel
+                            _edit_done=1
+                        elif [ "$KEY" = "$_DEL" ] || [ "$KEY" = "$_BS" ]; then
+                            _edit_prefix="${_edit_prefix%?}"
+                        elif [ -n "$KEY" ] && [ "$KEY" != "$_TAB" ]; then
+                            _edit_prefix="${_edit_prefix}${KEY}"
+                        fi
+                    done
+                    continue
+                fi
 
                 local is_disabled=0; local scan_ptr=$g_idx; local target_d=$d
                 while [ $scan_ptr -gt 0 ]; do
@@ -3697,8 +3925,131 @@ _tree_core() {
                 if _match "$l" "*\[ \]*" || _match "$l" "*\[x\]*"; then
                     if _match "$l" "*\[ \]*"; then
                         before="${l%%\[ \]*}"; after="${l#*\[ \]}"; l="${before}[x]${after}"
+
+                        # --- DEPENDS-ON: auto-enable dependencies ---
+                        eval "_dep_ids=\"\$node_depends_$g_idx\""
+                        if [ -n "$_dep_ids" ]; then
+                            local _visited="|"
+                            _resolve_deps() {
+                                local _did="$1"
+                                _match "$_visited" "*|${_did}|*" && return  # circular guard
+                                _visited="${_visited}${_did}|"
+                                local _di=0
+                                while [ "$_di" -lt "$count" ]; do
+                                    eval "_dn=\"\$node_$_di\""
+                                    local _drest="${_dn#*|}"; local _did2="${_drest%%|*}"
+                                    if [ "$_did2" = "$_did" ]; then
+                                        _drest="${_drest#*|}"
+                                        local _dlbl="${_drest%%|*}"
+                                        local _dhk="${_drest##*|}"
+                                        if _match "$_dlbl" "*\[ \]*"; then
+                                            local _dpre="${_dlbl%%\[ \]*}"; local _dafter="${_dlbl#*\[ \]}"
+                                            _dlbl="${_dpre}[x]${_dafter}"
+                                            eval "node_$_di='${_dn%%|*}|$_did|$_dlbl|$_dhk'"
+                                        fi
+                                        # Recursively resolve this dependency's own deps
+                                        local _dn_type=""; eval "_dn_type=\"\$node_type_$_di\""
+                                        if [ -z "$_dn_type" ]; then
+                                            local _dn_deps=""; eval "_dn_deps=\"\$node_depends_$_di\""
+                                            if [ -n "$_dn_deps" ]; then
+                                                local _old_ifs="$IFS"; IFS=","
+                                                for _subdep in $_dn_deps; do
+                                                    IFS="$_old_ifs"; _resolve_deps "$_subdep"; IFS=","
+                                                done
+                                                IFS="$_old_ifs"
+                                            fi
+                                        fi
+                                        break
+                                    fi
+                                    _di=$((_di+1))
+                                done
+                            }
+                            local _old_ifs="$IFS"; IFS=","
+                            for _dep_id in $_dep_ids; do
+                                IFS="$_old_ifs"; _resolve_deps "$_dep_id"; IFS=","
+                            done
+                            IFS="$_old_ifs"
+                        fi
                     else
                         before="${l%%\[x\]*}"; after="${l#*\[x\]}"; l="${before}[ ]${after}"
+
+                        # --- REVERSE-DEP CHECK on toggle OFF (pre-computed map) ---
+                        local _revdep_found=0 _revdep_list=""
+                        eval "_rd_indices=\"\$rev_dep_${id}\""
+                        if [ -n "$_rd_indices" ]; then
+                            local _rd_ifs="$IFS"; IFS=","
+                            for _rd_idx in $_rd_indices; do
+                                IFS="$_rd_ifs"
+                                if _is_numeric "$_rd_idx" && [ "$_rd_idx" -ne "$g_idx" ]; then
+                                    eval "_rd_n=\"\$node_$_rd_idx\""
+                                    local _rd_r="${_rd_n#*|}"; _rd_r="${_rd_r#*|}"
+                                    local _rd_lbl="${_rd_r%%|*}"
+                                    if _match "$_rd_lbl" "*\[x\]*"; then
+                                        _revdep_found=1
+                                        _rd_r="${_rd_n#*|}"; _rd_r="${_rd_r%%|*}"
+                                        _revdep_list="${_revdep_list} ${_rd_r}"
+                                    fi
+                                fi
+                                IFS=","
+                            done
+                            IFS="$_rd_ifs"
+                        fi
+                        if [ $_revdep_found -eq 1 ]; then
+                            local _msg="Disabling '$id' will also disable:$_revdep_list"
+                            local _saved_modal="$TUI_MODAL"
+                            modal "yesno 'Confirm' '${_msg}. Continue?'" && rc=$? || rc=$?
+                            TUI_MODAL="$_saved_modal"
+                            if [ $rc -ne 0 ]; then
+                                before="${l%%\[ \]*}"; after="${l#*\[ \]}"; l="${before}[x]${after}"
+                                _update_tree_cache; continue
+                            fi
+                            # User confirmed: actually disable each dependent node and its children
+                            if [ -n "$_rd_indices" ]; then
+                                local _rd_ifs2="$IFS"; IFS=","
+                                for _rd_idx2 in $_rd_indices; do
+                                    IFS="$_rd_ifs2"
+                                    if _is_numeric "$_rd_idx2" && [ "$_rd_idx2" -ne "$g_idx" ]; then
+                                        eval "_rd_n2=\"\$node_$_rd_idx2\""
+                                        local _rd2_d="${_rd_n2%%|*}"
+                                        local _rd2_rest="${_rd_n2#*|}"; local _rd2_id="${_rd2_rest%%|*}"; _rd2_rest="${_rd2_rest#*|}"
+                                        local _rd2_lbl="${_rd2_rest%%|*}"; local _rd2_hk="${_rd2_rest##*|}"
+                                        local _rd2_modified=0
+                                        if _match "$_rd2_lbl" "*\[x\]*"; then
+                                            before="${_rd2_lbl%%\[x\]*}"; after="${_rd2_lbl#*\[x\]}"; _rd2_lbl="${before}[ ]${after}"; _rd2_modified=1
+                                        fi
+                                        if _match "$_rd2_lbl" "*\(\*\)*"; then
+                                            before="${_rd2_lbl%%\(\*\)*}"; after="${_rd2_lbl#*\(\*\)}"; _rd2_lbl="${before}( )${after}"; _rd2_modified=1
+                                        fi
+                                        if [ $_rd2_modified -eq 1 ]; then
+                                            eval "node_$_rd_idx2='$_rd2_d|$_rd2_id|$_rd2_lbl|$_rd2_hk'"
+                                        fi
+                                        # Clear children of this dependent node
+                                        local _rd2_j=$((_rd_idx2+1))
+                                        while [ "$_rd2_j" -lt "$count" ]; do
+                                            eval "_rd2_cn=\"\$node_$_rd2_j\""
+                                            local _rd2_cd="${_rd2_cn%%|*}"
+                                            [ "$_rd2_cd" -le "$_rd2_d" ] && break
+                                            local _rd2_crest="${_rd2_cn#*|}"; local _rd2_cid="${_rd2_crest%%|*}"; _rd2_crest="${_rd2_crest#*|}"
+                                            local _rd2_cl="${_rd2_crest%%|*}"; local _rd2_chk="${_rd2_crest##*|}"
+                                            local _rd2_cmod=0
+                                            if _match "$_rd2_cl" "*\[x\]*"; then
+                                                before="${_rd2_cl%%\[x\]*}"; after="${_rd2_cl#*\[x\]}"; _rd2_cl="${before}[ ]${after}"; _rd2_cmod=1
+                                            fi
+                                            if _match "$_rd2_cl" "*\(\*\)*"; then
+                                                before="${_rd2_cl%%\(\*\)*}"; after="${_rd2_cl#*\(\*\)}"; _rd2_cl="${before}( )${after}"; _rd2_cmod=1
+                                            fi
+                                            if [ $_rd2_cmod -eq 1 ]; then
+                                                eval "node_$_rd2_j='$_rd2_cd|$_rd2_cid|$_rd2_cl|$_rd2_chk'"
+                                            fi
+                                            _rd2_j=$((_rd2_j+1))
+                                        done
+                                    fi
+                                    IFS=","
+                                done
+                                IFS="$_rd_ifs2"
+                            fi
+                        fi
+
                         j=$((g_idx+1)); while [ "$j" -lt "$count" ]; do
                             eval "cnode=\"\$node_$j\""
                             local cd="${cnode%%|*}"
@@ -3716,7 +4067,7 @@ _tree_core() {
                             j=$((j+1))
                         done
                     fi
-                    eval "node_$g_idx='$d|$id|$l|$has_kids'"
+                    _tree_save_node "$g_idx" "$d" "$id" "$l" "$has_kids"
                 elif _match "$l" "*( )*" || _match "$l" "*\(\*\)*"; then
                      local scan=$g_idx
                      while [ $scan -gt 0 ]; do
@@ -3744,10 +4095,72 @@ _tree_core() {
                         j=$((j+1))
                      done
                      before="${l%%\( \)*}"; after="${l#*\( \)}"; l="${before}(*)${after}"
-                     eval "node_$g_idx='$d|$id|$l|$has_kids'"
+                     _tree_save_node "$g_idx" "$d" "$id" "$l" "$has_kids"
                 fi
                 _update_tree_cache ;;
             "") # Enter (Select/Confirm)
+                # Check if focused on an input field — if so, treat Enter like Space
+                if [ "$mode" = "config" ] && [ "$cur" -ge 0 ]; then
+                    eval "g_idx=\"\$visible_$cur\""
+                    eval "_en_type=\"\$node_type_$g_idx\""
+                    case "$_en_type" in string|int|hex)
+                        # Duplicate Space input-edit logic inline (can't call continue)
+                        eval "node=\"\$node_$g_idx\""
+                        local _en_d="${node%%|*}"
+                        local _en_rest="${node#*|}"
+                        local _en_id="${_en_rest%%|*}"; _en_rest="${_en_rest#*|}"
+                        local _en_l="${_en_rest%%|*}"; local _en_hkt="${_en_rest#*|}"; local _en_hk="${_en_hkt%%|*}"
+                        local _en_pt="$_en_l" _en_pv=""
+                        if _match "$_en_pt" "*: *"; then
+                            _en_pv="${_en_pt#*: }"
+                            _en_pt="${_en_pt%%: *}"
+                        fi
+                        local _en_ep="$_en_pv" _en_es="" _en_done=0
+                        while [ $_en_done -eq 0 ]; do
+                            _draw_at "$((view_top + cur - top))"
+                            printf "$INDENT$INDENT" >&2
+                            local _evl=$(( ${#_en_ep} + ${#_en_es} ))
+                            [ -z "$_en_es" ] && _evl=$((_evl + 1))
+                            local _epad=$(( CONTENT_WIDTH - _evl - 7 )); [ "$_epad" -lt 0 ] && _epad=0
+                            if [ -n "$_en_es" ]; then
+                                local _ecc="${_en_es%"${_en_es#?}"}" _ecr="${_en_es#?}"
+                                _edis="${_en_ep}"$'\x1b[7m'"${_ecc}"$'\x1b[27m'"${_ecr}"
+                            else
+                                _edis="${_en_ep}"$'\x1b[7m \x1b[27m'
+                            fi
+                            printf "${BG_INPUT_ESC}${FG_BLUE_BOLD}%s: > %s%${_epad}s${RESET}${BG_MAIN_ESC}" "$_en_pt" "$_edis" "" >&2
+                            _read_key_esc; _handle_extra_keys "$KEY" && continue
+                            case "$ESC_SEQ" in
+                                "[D"|"OD") _cursor_left _en_ep _en_es ;;
+                                "[C"|"OC") _cursor_right _en_ep _en_es ;;
+                                "[3") _read_str_timeout 1 _ec2; [ "$_ec2" = "~" ] && [ -n "$_en_es" ] && _en_es="${_en_es#?}" ;;
+                                *) [ -n "$ESC_SEQ" ] && continue ;;
+                            esac
+                            if [ -z "$KEY" ]; then
+                                local _en_nv="${_en_ep}${_en_es}"
+                                case "$_en_type" in
+                                    int)
+                                        if [ -n "$_en_nv" ] && ! _is_numeric "$_en_nv"; then modal "msgbox 'Error' 'Must be a number'"; continue; fi
+                                        eval "_en_cr=\"\$node_constr_$g_idx\""
+                                        if [ -n "$_en_cr" ] && _match "$_en_cr" "*:*"; then
+                                            local _en_min="${_en_cr%%:*}"; local _en_max="${_en_cr#*:}"
+                                            [ -n "$_en_min" ] && [ -n "$_en_nv" ] && [ "$_en_nv" -lt "$_en_min" ] && { modal "msgbox 'Error' 'Minimum is $_en_min'"; continue; }
+                                            [ -n "$_en_max" ] && [ -n "$_en_nv" ] && [ "$_en_nv" -gt "$_en_max" ] && { modal "msgbox 'Error' 'Maximum is $_en_max'"; continue; }
+                                        fi ;;
+                                    hex)
+                                        if [ -n "$_en_nv" ]; then local _he="${_en_nv#0x}"; _he="${_he#0X}"; case "$_he" in *[!0-9a-fA-F]*) modal "msgbox 'Error' 'Must be hex'"; continue ;; esac; fi ;;
+                                esac
+                                _en_l="$_en_pt"; [ -n "$_en_nv" ] && _en_l="${_en_pt}: ${_en_nv}"
+                                _tree_save_node "$g_idx" "$_en_d" "$_en_id" "$_en_l" "$_en_hk"
+                                _en_done=1; _update_tree_cache
+                            elif [ "$KEY" = "$_ESC" ] && [ -z "$ESC_SEQ" ]; then _en_done=1
+                            elif [ "$KEY" = "$_DEL" ] || [ "$KEY" = "$_BS" ]; then _en_ep="${_en_ep%?}"
+                            elif [ -n "$KEY" ] && [ "$KEY" != "$_TAB" ]; then _en_ep="${_en_ep}${KEY}"
+                            fi
+                        done
+                        continue
+                    esac
+                fi
                 if [ "$mode" = "select" ]; then
                     eval "g_idx=\"\$visible_$cur\""
                     eval "selection=\"\$node_$g_idx\""
@@ -3845,7 +4258,7 @@ configtree() {
         remaining="${remaining#*|}"
         label="${remaining%%|*}"
         # has_kids is rarely needed here but extracted for consistency
-        has_kids="${remaining##*|}"
+        local _hk_tmp="${remaining#*|}"; has_kids="${_hk_tmp%%|*}"
 
         [ "$skip_depth" -ne -1 ] && [ "$depth" -gt "$skip_depth" ] && { i=$((i+1)); continue; }
         skip_depth=-1
@@ -3856,13 +4269,33 @@ configtree() {
             path_stack_count=$((depth+1))
         fi
 
-        local value=""
-        case "$label" in
-            *"[x]"*|*"(*)"*) value="true" ;;
-            *"[ ]"*|*"( )"*) value="false" ;;
-        esac
+        # Extract extended fields (type, constraints, depends_on) for input nodes
+        local ntype=""
+        # remaining = label|has_kids|type|constraints|depends_on
+        # strip past label AND has_kids to reach type
+        local nskip="${remaining#*|}"; nskip="${nskip#*|}"
+        if _match "$nskip" "*|*"; then
+            ntype="${nskip%%|*}"; nskip="${nskip#*|}"
+        fi
 
-        if [ -n "$value" ]; then
+        local value=""
+        local _is_input=0
+        case "$ntype" in string|int|hex) _is_input=1 ;; esac
+
+        if [ $_is_input -eq 1 ]; then
+            # Input field: extract value from label (format: "Prompt: value")
+            local _prompt_sep="${label%%: *}"
+            if _match "$label" "*: *"; then
+                value="${label#*: }"
+            fi
+        else
+            case "$label" in
+                *"[x]"*|*"(*)"*) value="true" ;;
+                *"[ ]"*|*"( )"*) value="false" ;;
+            esac
+        fi
+
+        if [ -n "$value" ] || [ $_is_input -eq 1 ]; then
             local var_name=""
             j=0; while [ "$j" -le "$depth" ]; do
                 eval "ps=\"\$path_stack_$j\""
@@ -3874,7 +4307,15 @@ configtree() {
                 j=$((j+1))
             done
 
-            echo "${var_name}=${value}"
+            # Format output based on type
+            if [ $_is_input -eq 1 ]; then
+                case "$ntype" in
+                    int|hex) echo "${var_name}=${value}" ;;
+                    *)       echo "${var_name}=\"${value}\"" ;;
+                esac
+            else
+                echo "${var_name}=${value}"
+            fi
 
             [ "$value" = "false" ] && skip_depth=$depth
         fi
