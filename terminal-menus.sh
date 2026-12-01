@@ -4692,6 +4692,7 @@ modal() {
     stty sane; stty -echo
 
     eval "$1"
+    local _modal_rc=$?
 
     TUI_MODE="$old_mode"
     TUI_MODAL="$old_modal"
@@ -4700,6 +4701,7 @@ modal() {
     BACKTITLE="$_saved_backtitle"
     BG_MAIN="$_saved_bg_main"
     _init_tui
+    return $_modal_rc
 }
 
 mainmenu() {
