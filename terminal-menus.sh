@@ -3938,12 +3938,12 @@ _tree_core() {
                                     local _drest="${_dn#*|}"; local _did2="${_drest%%|*}"
                                     if [ "$_did2" = "$_did" ]; then
                                         _drest="${_drest#*|}"
-                                        local _dlbl="${_drest%%|*}"
-                                        local _dhk="${_drest##*|}"
+                                        local _dlbl="${_drest%%|*}"; _drest="${_drest#*|}"
+                                        local _dhk="${_drest%%|*}"
                                         if _match "$_dlbl" "*\[ \]*"; then
                                             local _dpre="${_dlbl%%\[ \]*}"; local _dafter="${_dlbl#*\[ \]}"
                                             _dlbl="${_dpre}[x]${_dafter}"
-                                            eval "node_$_di='${_dn%%|*}|$_did|$_dlbl|$_dhk'"
+                                            eval "node_$_di='${_dn%%|*}|$_did|$_dlbl|$_drest'"
                                         fi
                                         # Recursively resolve this dependency's own deps
                                         local _dn_type=""; eval "_dn_type=\"\$node_type_$_di\""
@@ -4010,7 +4010,7 @@ _tree_core() {
                                         eval "_rd_n2=\"\$node_$_rd_idx2\""
                                         local _rd2_d="${_rd_n2%%|*}"
                                         local _rd2_rest="${_rd_n2#*|}"; local _rd2_id="${_rd2_rest%%|*}"; _rd2_rest="${_rd2_rest#*|}"
-                                        local _rd2_lbl="${_rd2_rest%%|*}"; local _rd2_hk="${_rd2_rest##*|}"
+                                        local _rd2_lbl="${_rd2_rest%%|*}"; _rd2_rest="${_rd2_rest#*|}"; local _rd2_hk="${_rd2_rest%%|*}"
                                         local _rd2_modified=0
                                         if _match "$_rd2_lbl" "*\[x\]*"; then
                                             before="${_rd2_lbl%%\[x\]*}"; after="${_rd2_lbl#*\[x\]}"; _rd2_lbl="${before}[ ]${after}"; _rd2_modified=1
@@ -4019,7 +4019,7 @@ _tree_core() {
                                             before="${_rd2_lbl%%\(\*\)*}"; after="${_rd2_lbl#*\(\*\)}"; _rd2_lbl="${before}( )${after}"; _rd2_modified=1
                                         fi
                                         if [ $_rd2_modified -eq 1 ]; then
-                                            eval "node_$_rd_idx2='$_rd2_d|$_rd2_id|$_rd2_lbl|$_rd2_hk'"
+                                            eval "node_$_rd_idx2='$_rd2_d|$_rd2_id|$_rd2_lbl|$_rd2_rest'"
                                         fi
                                         # Clear children of this dependent node
                                         local _rd2_j=$((_rd_idx2+1))
@@ -4028,7 +4028,7 @@ _tree_core() {
                                             local _rd2_cd="${_rd2_cn%%|*}"
                                             [ "$_rd2_cd" -le "$_rd2_d" ] && break
                                             local _rd2_crest="${_rd2_cn#*|}"; local _rd2_cid="${_rd2_crest%%|*}"; _rd2_crest="${_rd2_crest#*|}"
-                                            local _rd2_cl="${_rd2_crest%%|*}"; local _rd2_chk="${_rd2_crest##*|}"
+                                            local _rd2_cl="${_rd2_crest%%|*}"; _rd2_crest="${_rd2_crest#*|}"; local _rd2_chk="${_rd2_crest%%|*}"
                                             local _rd2_cmod=0
                                             if _match "$_rd2_cl" "*\[x\]*"; then
                                                 before="${_rd2_cl%%\[x\]*}"; after="${_rd2_cl#*\[x\]}"; _rd2_cl="${before}[ ]${after}"; _rd2_cmod=1
@@ -4037,7 +4037,7 @@ _tree_core() {
                                                 before="${_rd2_cl%%\(\*\)*}"; after="${_rd2_cl#*\(\*\)}"; _rd2_cl="${before}( )${after}"; _rd2_cmod=1
                                             fi
                                             if [ $_rd2_cmod -eq 1 ]; then
-                                                eval "node_$_rd2_j='$_rd2_cd|$_rd2_cid|$_rd2_cl|$_rd2_chk'"
+                                                eval "node_$_rd2_j='$_rd2_cd|$_rd2_cid|$_rd2_cl|$_rd2_crest'"
                                             fi
                                             _rd2_j=$((_rd2_j+1))
                                         done
@@ -4054,14 +4054,14 @@ _tree_core() {
                             [ $cd -le $d ] && break
                             local crest="${cnode#*|}"
                             local cid="${crest%%|*}"; crest="${crest#*|}"
-                            local cl="${crest%%|*}"; local chk="${crest##*|}"
+                            local cl="${crest%%|*}"; crest="${crest#*|}"; local chk="${crest%%|*}"
                             if _match "$cl" "*\[x\]*"; then
                                 before="${cl%%\[x\]*}"; after="${cl#*\[x\]}"; cl="${before}[ ]${after}"
                             fi
                             if _match "$cl" "*\(\*\)*"; then
                                 before="${cl%%\(\*\)*}"; after="${cl#*\(\*\)}"; cl="${before}( )${after}"
                             fi
-                            eval "node_$j='$cd|$cid|$cl|$chk'"
+                            eval "node_$j='$cd|$cid|$cl|$crest'"
                             j=$((j+1))
                         done
                     fi
