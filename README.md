@@ -528,15 +528,15 @@ CONFIG_DATA=(
     "0|busybox|Busybox|true"
     "1|bb_core|[x] Busybox core|true"
     "2|bb_wget|[x] wget|true"
-    "3|wget_timeout|  timeout: 30|false|int|5:300|"
+    "3|wget_timeout|timeout: 30|false|int|5:300|"
     "0|net|Networking|true"
     "1|curl|[x] curl|true"
-    "2|curl_timeout|  timeout: 30|false|int|5:300|"
-    "2|curl_proxy|  proxy: |false|string||"
+    "2|curl_timeout|timeout: 30|false|int|5:300|"
+    "2|curl_proxy|proxy: |false|string||"
     "1|iptables|[ ] iptables|false|||bb_core"
     "0|web|Web Server|true"
     "1|nginx|[ ] nginx|false|||curl,bb_core"
-    "2|nginx_port|  port: 80|false|int|1:65535|"
+    "2|nginx_port|port: 80|false|int|1:65535|"
 )
 CONFIG_OUT=$(ENABLE_FILTER=true configtree "Packages" "Select packages" 1 "${CONFIG_DATA[@]}")
 echo "$CONFIG_OUT"
@@ -1081,7 +1081,7 @@ cd test && SHELL=ash  python3 -m unittest test_demo_widgets
 
 ### 2. Widget integration tests (no X required)
 
-Run all 181 tests across 23 widgets:
+Run all 190 tests across 23 widgets:
 
 ```bash
 cd test && python3 -m unittest test_demo_widgets -v
