@@ -8,7 +8,7 @@ See the demos :)
 
 ## Table of Contents
 
-- [Screenshots](#-screenshots)
+- [Screenshots](#screenshots)
 - [Features](#-features)
 - [Installation](#-installation)
 - [Demo Script](#-demo-script)
@@ -50,7 +50,7 @@ See the demos :)
   - [4. X-based visual tests (requires Xvfb, xterm, xdotool, scrot)](#4-x-based-visual-tests-requires-xvfb-xterm-xdotool-scrot)
   - [CI](#ci)
   - [Test structure](#test-structure)
-- [License](#license)
+- [License](#-license)
 
 ## Screenshots
 
