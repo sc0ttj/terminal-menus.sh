@@ -15,7 +15,16 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ash bash python3 util-linux coreutils
+          sudo apt-get install -y -qq busybox bash python3 util-linux coreutils
+          if [ ! -x /bin/ash ]; then
+            sudo ln -s /bin/busybox /bin/ash
+          fi
+
+      - name: Prepare tailbox test fixture
+        run: |
+          if [ ! -e /var/log/acpid.log ]; then
+            sudo touch /var/log/acpid.log
+          fi
 
       - name: Syntax check
         run: |
