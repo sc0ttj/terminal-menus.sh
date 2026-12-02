@@ -8,11 +8,11 @@ See the demos :)
 
 ## Table of Contents
 
-- [Screenshots](#screenshots)
-- [Features](#features)
-- [Installation](#installation)
-- [Demo Script](#demo-script)
-- [Basic Usage](#basic-usage)
+- [Screenshots](#-screenshots)
+- [Features](#-features)
+- [Installation](#-installation)
+- [Demo Script](#-demo-script)
+- [Basic Usage](#-basic-usage)
   - [1. Message Box (`msgbox`)](#1-message-box-msgbox)
   - [2. Info Box (`infobox`)](#2-info-box-infobox)
   - [3. Yes/No Menu (`yesno`)](#3-yesno-menu-yesno)
